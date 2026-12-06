@@ -27,7 +27,7 @@ use crate::control::ControlRequest;
 
 /// Starts a control channel for the pane: the port it listens on (127.0.0.1, with its token file
 /// written) and the requests it receives. The desktop app provides it.
-pub type ControlStarter = Box<dyn Fn(&egui::Context) -> Option<(u16, Receiver<ControlRequest>)>>;
+pub type ControlStarter = Box<dyn Fn(&egui::Context, &str) -> Option<(u16, Receiver<ControlRequest>)>>;
 
 /// What starts Claude for a question (the real one runs `claude`; tests use a fake).
 pub type Launcher = Arc<dyn Fn(Launch) -> Result<Running, String> + Send + Sync>;
@@ -314,6 +314,8 @@ pub struct Assistant {
     /// The pane's control channel: requests from the Claude it started.
     pub control_rx: Option<Receiver<ControlRequest>>,
     port: Option<u16>,
+    /// The token the pane's channel asks for (64 hexadecimal characters, new each run).
+    token: String,
     pub starter: Option<ControlStarter>,
     pub launcher: Launcher,
     /// `effectcraft-cli` (default: beside the running executable).
@@ -354,6 +356,7 @@ impl Default for Assistant {
             control_rx: None,
             port: None,
             starter: None,
+            token: String::new(),
             launcher: Arc::new(launch),
             cli: None,
             work_dir: None,
@@ -419,8 +422,11 @@ impl Assistant {
     /// starting the pane's control channel the first time.
     fn prepare(&mut self, ctx: &egui::Context) -> Result<(PathBuf, PathBuf, McpServer), String> {
         if self.port.is_none() {
+            if self.token.is_empty() {
+                self.token = random_token();
+            }
             let starter = self.starter.as_ref().ok_or("the Claude pane needs the EffectCraft desktop app")?;
-            let (port, rx) = starter(ctx).ok_or("couldn't open a control channel for Claude")?;
+            let (port, rx) = starter(ctx, &self.token).ok_or("couldn't open a control channel for Claude")?;
             self.port = Some(port);
             self.control_rx = Some(rx);
         }
@@ -435,11 +441,11 @@ impl Assistant {
             }
         };
         let cli = self.cli.clone().or_else(cli_path).ok_or("effectcraft-cli wasn't found next to EffectCraft; reinstall EffectCraft")?;
-        let mut config = mcp_config(&cli, port);
+        let mut config = mcp_config(&cli, port, &self.token);
         self.join_peers(&mut config);
         let path = dir.join("mcp.json");
         std::fs::write(&path, config.to_string()).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
-        Ok((dir, path, mcp_server(&cli, port)))
+        Ok((dir, path, mcp_server(&cli, port, &self.token)))
     }
 
     /// Ask Claude what's in the input box.
@@ -770,21 +776,26 @@ fn cli_path() -> Option<PathBuf> {
 }
 
 /// The MCP configuration: the EffectCraft server, attached to this window's channel.
-pub fn mcp_config(cli: &Path, port: u16) -> Value {
+pub fn mcp_config(cli: &Path, port: u16, token: &str) -> Value {
     json!({
         "mcpServers": {
             "effectcraft": {
                 "type": "stdio",
                 "command": cli.to_string_lossy(),
                 "args": ["mcp", "--bridge", format!("127.0.0.1:{port}")],
+                "env": { "EFFECTCRAFT_CONTROL_TOKEN": token },
             }
         }
     })
 }
 
 /// The effectcraft server connected to this window, as Codex takes it.
-pub fn mcp_server(cli: &Path, port: u16) -> McpServer {
-    McpServer { command: cli.to_path_buf(), args: vec!["mcp".into(), "--bridge".into(), format!("127.0.0.1:{port}")], env: Vec::new() }
+pub fn mcp_server(cli: &Path, port: u16, token: &str) -> McpServer {
+    McpServer {
+        command: cli.to_path_buf(),
+        args: vec!["mcp".into(), "--bridge".into(), format!("127.0.0.1:{port}")],
+        env: vec![("EFFECTCRAFT_CONTROL_TOKEN".into(), token.into())],
+    }
 }
 
 /// What Codex is told before the first question (it has no separate system prompt).
@@ -1685,6 +1696,22 @@ impl Tokens {
     }
 }
 
+/// A token for the pane's control channel: 64 hexadecimal characters (the form the sign-in takes),
+/// from the system's random hasher seed, the time and the process.
+#[allow(clippy::disallowed_methods)]
+fn random_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let part = |salt: u64| {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(nanos);
+        h.write_u64(salt);
+        h.write_u32(std::process::id());
+        h.finish()
+    };
+    format!("{:016x}{:016x}{:016x}{:016x}", part(1), part(2), part(3), part(4))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1719,7 +1746,7 @@ mod tests {
         let has = |pair: [&str; 2]| a.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]);
         assert!(has(["--allowedTools", "mcp__effectcraft"]) && has(["--mcp-config", "m.json"]) && has(["--resume", "s1"]));
         assert!(a.contains(&"Bash".to_string()), "Claude Code's own tools are refused");
-        let cfg = mcp_config(Path::new("C:/ArtCraft/effectcraft-cli.exe"), 4567);
+        let cfg = mcp_config(Path::new("C:/ArtCraft/effectcraft-cli.exe"), 4567, "tok");
         assert_eq!(cfg.pointer("/mcpServers/effectcraft/command").and_then(Value::as_str), Some("C:/ArtCraft/effectcraft-cli.exe"));
         assert!(cfg.pointer("/mcpServers/effectcraft/args").is_some_and(|a| a.to_string().contains("4567")));
         assert!(SYSTEM_PROMPT.contains("EffectCraft") && SYSTEM_PROMPT.contains("CadCraft"));
