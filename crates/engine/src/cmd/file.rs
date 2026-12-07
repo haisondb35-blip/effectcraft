@@ -122,7 +122,7 @@ fn save_to(s: &mut Session, path: &str) -> Result<Value> {
     // that newer file as an external edit, not as our already-loaded save.
     let stamp = s.services.stamp(path);
     let ours = stamp.is_some_and(|(len, _)| len as usize == json.len())
-        && s.services.read_file(path).map(|bytes| bytes.as_slice() == json.as_bytes()).unwrap_or(false);
+        && s.services.read_file(path).map(|bytes| bytes.as_slice() == json.as_slice()).unwrap_or(false);
     s.project_stamp = ours.then_some(stamp).flatten();
     // An unverified write never becomes a baseline. The watcher will report the first stamp it
     // sees for this path as an external edit, so a later Save cannot silently overwrite it.
