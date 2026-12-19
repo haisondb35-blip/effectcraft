@@ -72,6 +72,7 @@ impl EffectcraftApp {
             drag_step_applied: false,
             synthetic_in_flight_events: vec![],
             last_viewer_scale: None,
+            last_active_comp: None,
             viewer_base_scale: None,
             control_rx: None,
             assistant: crate::assistant::Assistant::default(),
@@ -102,6 +103,7 @@ impl EffectcraftApp {
             viewer_native: None,
             video_native: None,
             viewer_shown: None,
+            viewer_shown_render_time: None,
             crypto_probe_busy: Default::default(),
             viewer_image: None,
             viewer_f16: None,
@@ -131,6 +133,7 @@ impl EffectcraftApp {
             file_dialogs: FileDialogsUp::default(),
             command_inbox: None,
             pointer_comp: None,
+            text_hover: Default::default(),
             dialog_state: Default::default(),
             integrated_titlebar: false,
             audio: None,
@@ -206,8 +209,8 @@ impl eframe::App for EffectcraftApp {
 
     /// Hand the runtime this frame's root values (`before_input`), then feed pending synthetic input into `raw_input`
     /// only once fonts are ready (so a non-drawing pass never consumes
-    /// a batch), then prepare pointer wrapping; ending a numeric scrub clears the history merge key so the next edit
-    /// starts a new undo step.
+    /// a batch), then prepare pointer wrapping; ending a numeric scrub or committing a typed value clears the history
+    /// merge key so the next edit starts a new undo step.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.before_input(ctx);
         raw_input.events.append(&mut self.forwarded.events);
