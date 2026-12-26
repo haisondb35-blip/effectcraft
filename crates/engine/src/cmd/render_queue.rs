@@ -7,6 +7,8 @@
 //! To, Move, Apply Template and Log also take `items` (ids): one change to all of them, one undo
 //! step.
 
+use std::collections::HashMap;
+
 use effectcraft_project::render_queue::{
     AlphaMode, AudioFormat, AudioOutput, Channels, ColorDepth, CurrentOrOff, DEFAULT_SEQUENCE_TEMPLATE, DEFAULT_TEMPLATE, EffectsMode, ExrBitDepth,
     ExrCompression, FieldRender, OutputFormat, OutputModule, PostRenderAction, ProResProfile, Pulldown, RESIZE_PRESETS, RenderLog, RenderQuality,
@@ -61,19 +63,37 @@ fn item_index(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
 fn item_indices(s: &Session, p: &Value, cmd: &str) -> Result<Vec<usize>> {
     let Some(v) = p.get("items") else { return Ok(vec![item_index(s, p, cmd)?]) };
     let ids = v.as_array().ok_or_else(|| bad(cmd, "items: [id, …]"))?;
-    let q = &s.project.render_queue;
-    let mut out: Vec<usize> = Vec::with_capacity(ids.len().min(q.len()));
-    for id in ids {
-        let id = uint_of(Some(id), "items")?.ok_or_else(|| bad(cmd, "items: [id, …]"))?;
-        let i = q.iter().position(|it| it.id == id).ok_or_else(|| bad(cmd, format!("no render queue item {id}")))?;
-        if !out.contains(&i) {
-            out.push(i);
-        }
-    }
-    if out.is_empty() {
+    if ids.is_empty() {
         return Err(bad(cmd, "items: name at least one item"));
     }
-    out.sort_unstable();
+    let q = &s.project.render_queue;
+    let mut out = Vec::with_capacity(ids.len().min(q.len()));
+    let parse = |id| uint_of(Some(id), "items")?.ok_or_else(|| bad(cmd, "items: [id, …]"));
+    let missing = |id| bad(cmd, format!("no render queue item {id}"));
+    if ids.len() <= 32 || q.len() <= 16 {
+        for id in ids {
+            let id = parse(id)?;
+            let i = q.iter().position(|it| it.id == id).ok_or_else(|| missing(id))?;
+            if !out.contains(&i) {
+                out.push(i);
+            }
+        }
+        out.sort_unstable();
+    } else {
+        // Match position() even for duplicate stored IDs. Validate in request order,
+        // then emit each selected position once in queue order.
+        let mut first = HashMap::with_capacity(q.len());
+        for (i, item) in q.iter().enumerate() {
+            first.entry(item.id).or_insert(i);
+        }
+        let mut selected = vec![false; q.len()];
+        for id in ids {
+            let id = parse(id)?;
+            let &i = first.get(&id).ok_or_else(|| missing(id))?;
+            selected[i] = true;
+        }
+        out.extend(selected.into_iter().enumerate().filter_map(|(i, picked)| picked.then_some(i)));
+    }
     Ok(out)
 }
 
@@ -364,6 +384,21 @@ fn apply_exr(om: &mut OutputModule, p: &Value, cmd: &str) -> Result<()> {
     Ok(())
 }
 
+fn apply_still_depth(om: &mut OutputModule, p: &Value, cmd: &str) -> Result<()> {
+    if let Some(bits) = uint_p(p, "stillBitDepth")? {
+        use effectcraft_project::render_queue::StillBitDepth;
+        if !matches!(om.format, OutputFormat::PngSequence | OutputFormat::TiffSequence) {
+            return Err(bad(cmd, "stillBitDepth requires PNG or TIFF"));
+        }
+        om.still_bit_depth = match bits {
+            8 => StillBitDepth::Bpc8,
+            16 => StillBitDepth::Bpc16,
+            _ => return Err(bad(cmd, "stillBitDepth: 8|16")),
+        };
+    }
+    Ok(())
+}
+
 /// Apply Output Module parameters (`template` first). `roi`: the viewer's region of interest
 /// (captured by `crop.useRoi`).
 fn apply_output(om: &mut OutputModule, templates: &RenderTemplates, roi: Option<[f64; 4]>, p: &Value, cmd: &str) -> Result<bool> {
@@ -461,6 +496,23 @@ fn apply_output(om: &mut OutputModule, templates: &RenderTemplates, roi: Option<
         // The format's extension exactly once (`Comp 2.mov.mov` → `Comp 2.mov`).
         om.output = om.format.with_extension(&om.output);
     }
+    // The output extension may have selected a different format above.
+    apply_still_depth(om, p, cmd)?;
+    // The output path can switch the module to or from H.264.
+    use effectcraft_project::render_queue::H264Preset;
+    let preset = |s: &str| match s.to_ascii_lowercase().as_str() {
+        "speed" => Some(H264Preset::Speed),
+        "balanced" => Some(H264Preset::Balanced),
+        "quality" => Some(H264Preset::Quality),
+        _ => None,
+    };
+    if let Some(value) = enum_p(p, "h264Preset", cmd, preset, "speed|balanced|quality")? {
+        if om.format != OutputFormat::H264 {
+            return Err(bad(cmd, "h264Preset requires H.264 output"));
+        }
+        om.h264_preset = value;
+        any = true;
+    }
     if *om != before {
         // Output To alone doesn't make the module custom.
         let mut o = om.clone();
@@ -473,7 +525,7 @@ fn apply_output(om: &mut OutputModule, templates: &RenderTemplates, roi: Option<
     Ok(any)
 }
 
-/// HEVC / AV1 codec options, the WebM video codec and the Opus audio options.
+/// H.264 / HEVC / AV1 codec options, the WebM video codec and the Opus audio options.
 fn apply_codec_options(om: &mut OutputModule, p: &Value, cmd: &str) -> Result<bool> {
     use effectcraft_project::render_queue::{CodecProfile, OpusApplication, RateControlMode, VideoCodecOptions, WebmVideoCodec};
     let mut any = false;
@@ -566,24 +618,23 @@ fn item_json(s: &Session, it: &RenderQueueItem, index: usize) -> Value {
         o.insert("index".into(), json!(index + 1));
         o.insert("compName".into(), json!(name));
         o.insert("statusLabel".into(), json!(it.status.label()));
-        o.insert("outputPath".into(), json!(s.resolve_output(it)));
+        let output_path = s.render_output_path(it, &it.output);
+        o.insert("outputPath".into(), json!(output_path));
+        o.insert("renderBits".into(), json!(it.settings.color_depth.resolve(s.project.settings.bit_depth).bits()));
+        o.insert("outputBits".into(), json!(it.output.output_bits()));
         o.insert("renderSettingsSummary".into(), json!(it.settings.summary()));
         o.insert("outputModuleSummary".into(), json!(it.output.summary()));
         let extra: Vec<Value> = it
             .extra_outputs
             .iter()
-            .map(|om| {
-                let mut c = it.clone();
-                c.output = om.clone();
-                json!({"summary": om.summary(), "outputPath": s.resolve_output(&c)})
-            })
+            .map(|om| json!({"summary": om.summary(), "outputPath": s.render_output_path(it, om), "outputBits": om.output_bits()}))
             .collect();
         o.insert("outputModules".into(), json!(it.extra_outputs.len() + 1));
-        o.insert("extraOutputs".into(), json!(extra));
+        o.insert("extraOutputs".into(), Value::Array(extra));
         o.insert("postRenderAction".into(), json!(it.post_render.label()));
         o.insert("logLabel".into(), json!(it.log.label()));
         // Errors Only writes its log only when the render fails, so it is shown once it exists.
-        if let Some(p) = s.resolve_output(it) {
+        if let Some(p) = output_path {
             let log = effectcraft_project::render_queue::log_path(&p);
             if it.log != RenderLog::ErrorsOnly || s.services.exists(&log) {
                 o.insert("logPath".into(), json!(log));
@@ -667,8 +718,17 @@ fn add_one(s: &mut Session, cid: effectcraft_project::ItemId, p: &Value) -> Resu
 fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let ix = item_indices(s, p, "renderQueue.remove")?;
     s.edit("Remove from Render Queue", None, |proj, _| {
-        for i in ix.iter().rev() {
+        if let [i] = ix.as_slice() {
             proj.render_queue.remove(*i);
+        } else {
+            // item_indices returns sorted, unique positions. Compact the queue just once.
+            let mut remove = ix.iter().copied().peekable();
+            let mut index = 0;
+            proj.render_queue.retain(|_| {
+                let keep = remove.next_if_eq(&index).is_none();
+                index += 1;
+                keep
+            });
         }
         Ok(())
     })?;
@@ -837,11 +897,45 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
         it.render_time = None;
         it.last_output = None;
         it.last_timing = None;
+        it.last_outputs.clear();
         let id = it.id;
         proj.render_queue.insert(i + 1, it);
         Ok(id)
     })?;
     Ok(json!({"item": id, "index": i + 2}))
+}
+
+fn preflight(s: &mut Session, p: &Value) -> Result<Value> {
+    not_rendering(s).map_err(EngineError::Other)?;
+    // A finished but unpolled worker can still have queue and post-render edits.
+    // Leave those to the normal polling path, never apply edits from a dry run.
+    if s.render_job.is_some() {
+        return Err(EngineError::Other("Read renderQueue.progress to finish the previous render before checking the queue".into()));
+    }
+    let allow_missing = match p.get("allowMissing") {
+        // `null` is unset, as for `renderQueue.render` over MCP: the strict check.
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(allow)) => *allow,
+        Some(_) => return Err(bad("renderQueue.preflight", "allowMissing must be a boolean")),
+    };
+    let exporter = s.exporter.as_ref().ok_or_else(|| EngineError::Other("export is not available in this build".into()))?;
+    let plan = s.render_plan(&exporter.formats(), allow_missing).map_err(EngineError::Other)?;
+    let outputs: Vec<_> = plan
+        .items
+        .iter()
+        .flatten()
+        .map(|o| {
+            let comp = s.project.comp(o.item.comp);
+            let sequence = o.item.output.format.is_sequence();
+            json!({
+                "item": o.item.id, "module": o.module, "segment": o.segment, "path": o.path,
+                "sequence": sequence, "frames": comp.map(|c| o.item.settings.frame_count(c)),
+                "firstFrame": comp.filter(|_| sequence).map(|c| o.item.settings.first_frame(c)),
+            })
+        })
+        .collect();
+    let problems: Vec<_> = plan.problems.iter().map(|(id, status)| json!({"item": id, "status": status, "statusLabel": status.label()})).collect();
+    Ok(json!({"ready": !outputs.is_empty() && problems.is_empty(), "allowMissing": allow_missing, "outputs": outputs, "problems": problems}))
 }
 
 fn render(s: &mut Session, p: &Value) -> Result<Value> {
@@ -863,17 +957,29 @@ fn render(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let queued: std::collections::HashSet<u64> = s.project.render_queue.iter().filter(|i| i.is_queued()).map(|i| i.id).collect();
     let ids = s.start_render_with(wait, allow_missing).map_err(EngineError::Other)?;
-    // Source refusals fail before the exporter starts. Report them just like encoding
-    // failures, so CLI/MCP callers do not mistake a partly refused queue for full success.
+    // Report every preflight refusal, including an unresolved output in a
+    // partly runnable queue. Otherwise clients can mistake it for full success.
     let items: Vec<Value> = s
         .project
         .render_queue
         .iter()
         .enumerate()
-        .filter(|(_, i)| ids.contains(&i.id) || (queued.contains(&i.id) && matches!(i.status, RenderStatus::Failed(_))))
+        .filter(|(_, i)| ids.contains(&i.id) || (queued.contains(&i.id) && matches!(i.status, RenderStatus::Failed(_) | RenderStatus::NeedsOutput)))
         .map(|(k, i)| item_json(s, i, k))
         .collect();
-    Ok(json!({"rendering": s.is_rendering(), "items": items}))
+    let mut reply = json!({"rendering": s.is_rendering()});
+    reply["items"] = Value::Array(items);
+    Ok(reply)
+}
+
+fn pause_enabled(s: &Session, pause: bool) -> std::result::Result<(), String> {
+    s.render_job.as_ref().ok_or("not rendering")?.can_pause(pause)
+}
+
+fn request_pause(s: &Session, pause: bool) -> Result<Value> {
+    let job = s.render_job.as_ref().ok_or_else(|| EngineError::Other("not rendering".into()))?;
+    job.request_pause(pause).map_err(EngineError::Other)?;
+    Ok(json!({"pauseRequested":pause}))
 }
 
 fn stop(s: &mut Session, _: &Value) -> Result<Value> {
@@ -893,14 +999,32 @@ fn poll_render_query(s: &mut Session) {
 fn list(s: &mut Session, _: &Value) -> Result<Value> {
     poll_render_query(s);
     let items: Vec<Value> = s.project.render_queue.iter().enumerate().map(|(k, i)| item_json(s, i, k)).collect();
-    Ok(json!({"items": items, "rendering": s.is_rendering(), "progress": s.render_progress()}))
+    let mut reply = json!({"rendering": s.is_rendering(), "progress": s.render_progress()});
+    reply["items"] = Value::Array(items);
+    Ok(reply)
 }
 
 fn progress(s: &mut Session, _: &Value) -> Result<Value> {
     poll_render_query(s);
     if let Some(p) = s.render_progress().filter(|p| !p.finished) {
+        let stage = if s.render_job.as_ref().is_some_and(|job| job.shared.cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+            "Stopping"
+        } else if p.paused {
+            "Paused"
+        } else if p.pause_requested {
+            "Pausing"
+        } else if p.total > 0 && p.done >= p.total {
+            "FramesComplete"
+        } else if p.total == 0 {
+            "Starting"
+        } else {
+            "Rendering"
+        };
         return Ok(json!({
             "rendering": true,
+            "stage": stage,
+            "module": p.module,
+            "segment": p.segment,
             "item": p.current,
             "compName": p.comp_name,
             "output": p.output,
@@ -930,6 +1054,7 @@ fn formats(s: &mut Session, _: &Value) -> Result<Value> {
                 "label": f.label(),
                 "extension": f.extension(),
                 "sequence": f.is_sequence(),
+                "bitDepths": f.bit_depths(),
                 "alpha": f.supports_alpha(),
                 "audio": f.supports_audio(),
                 "available": avail.contains(f),
@@ -947,6 +1072,7 @@ fn formats(s: &mut Session, _: &Value) -> Result<Value> {
         "hevcLevels": VideoCodecOptions::HEVC_LEVELS.iter().map(level).collect::<Vec<_>>(),
         "av1Levels": VideoCodecOptions::AV1_LEVELS.iter().map(level).collect::<Vec<_>>(),
         "webmCodecs": ["vp9", "av1"],
+        "webmBitDepths": {"vp9": [8], "av1": OutputFormat::Av1.bit_depths()},
         "opusApplications": ["audio", "voice"],
     }))
 }
@@ -1027,7 +1153,8 @@ fn save_current_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let mut item = RenderQueueItem::new(0, cid);
     item.output = OutputModule::for_format(format);
     item.output.output = path.clone();
-    if let Some(refusal) = s.check_outputs(&[vec![(item.clone(), path.clone())]]).first() {
+    let preview = crate::render_queue::PlannedOutput { item: item.clone(), path: path.clone(), module: 1, segment: 1 };
+    if let Some(refusal) = s.check_outputs(&[vec![preview]]).first() {
         return Err(EngineError::Other(refusal.reason.clone()));
     }
     let job = crate::ExportJob {
@@ -1252,7 +1379,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add to Render Queue",
             ["Composition"],
             ["Cmd+M", "Cmd+Shift+/"],
-            "{comp?: id|name, comps?: [id|name, …] (one item each, one undo step), template?: Render Settings template, format?: h264|hevc|av1|prores|uncompressed|webm|png|jpeg|tiff|exr|tga|gif|wav|aiff, output?: path|template, log?: errorsOnly|plusSettings|plusPerFrameInfo, quality?: best|draft|1-100 (jpeg, webm), resolution?: full|half|third|quarter|scale, proxyUse?, effects?, solo?, guideLayers?, colorDepth?, frameBlending?, fieldRender?, pulldown?, motionBlur?, timeSpan?: workArea|comp|custom, start?: s, end?: s, duration?: s, frameRate?: fps|null, skipExisting?: bool, storageOverflow?: bool, channels?: rgb|rgba|alpha, color?, bitrate?: kbps, webmBitrate?, keyframeInterval?, proresProfile?, exrCompression?, exrBitDepth?, profile?, level?, rateControl?, webmCodec?, audioBitrate?, opusApplication?, crop?, resize?, includeProjectLink?, audio?: auto|on|off, sampleRate?, audioChannels?, audioFormat?, loop?: bool (values as in setRenderSettings / setOutputModule)}",
+            "{comp?: id|name, comps?: [id|name, …] (one item each, one undo step), template?: Render Settings template, format?: h264|hevc|av1|prores|uncompressed|webm|png|jpeg|tiff|exr|tga|gif|wav|aiff, output?: path|template, log?: errorsOnly|plusSettings|plusPerFrameInfo, quality?: best|draft|1-100 (jpeg, webm), resolution?: full|half|third|quarter|scale, proxyUse?, effects?, solo?, guideLayers?, colorDepth?, frameBlending?, fieldRender?, pulldown?, motionBlur?, timeSpan?: workArea|comp|custom, start?: s, end?: s, duration?: s, frameRate?: fps|null, skipExisting?: bool, storageOverflow?: bool, channels?: rgb|rgba|alpha, color?, bitrate?: kbps, h264Preset?: speed|balanced|quality, webmBitrate?, keyframeInterval?, proresProfile?, exrCompression?, exrBitDepth?, stillBitDepth?, profile?, level?, rateControl?, webmCodec?, audioBitrate?, opusApplication?, crop?, resize?, includeProjectLink?, audio?: auto|on|off, sampleRate?, audioChannels?, audioFormat?, loop?: bool (values as in setRenderSettings / setOutputModule)}",
             can_add,
             add
         ),
@@ -1280,7 +1407,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Output Module Settings...",
             [],
             None,
-            "{item?|index?|items?: [id, …], module?: n (1 = first), template?: name, format?: h264|hevc|av1|prores|uncompressed|webm|png|jpeg|tiff|exr|tga|gif|wav|aiff, channels?: rgb|rgba|alpha, color?: straight|premultiplied, quality?: 1-100, bitrate?: kbps, webmBitrate?: bool, keyframeInterval?: frames (0 = auto), proresProfile?: proxy|lt|standard|hq|4444|4444xq, exrCompression?: none|rle|zips|zip|piz|pxr24|b44|b44a|dwaa|dwab (OpenEXR, scan lines; default zip; lossy: pxr24 on float, b44/b44a on half, dwaa/dwab), exrBitDepth?: half|float (OpenEXR; default float), profile?: main|main10 (HEVC/AV1), level?: auto|4.1, rateControl?: bitrate|quality, webmCodec?: vp9|av1, audioBitrate?: Opus kbps, opusApplication?: audio|voice, crop?: bool|{useRoi?, roi?, top?, left?, bottom?, right?}, cropTop?, cropLeft?, cropBottom?, cropRight?, resize?: bool|{preset?, width?, height?, lockAspect?, quality?: low|high}, resizeWidth?, resizeHeight?, postRenderAction?: none|import|importAndReplace|setProxy, includeProjectLink?: bool, audio?: auto|on|off, sampleRate?, audioChannels?: mono|stereo, audioFormat?: 16|24|32, loop?: bool, output?}",
+            "{item?|index?|items?: [id, …], module?: n (1 = first), template?: name, format?: h264|hevc|av1|prores|uncompressed|webm|png|jpeg|tiff|exr|tga|gif|wav|aiff, channels?: rgb|rgba|alpha, color?: straight|premultiplied, quality?: 1-100, bitrate?: kbps, h264Preset?: speed|balanced|quality, webmBitrate?: bool, keyframeInterval?: frames (0 = auto), proresProfile?: proxy|lt|standard|hq|4444|4444xq, exrCompression?: none|rle|zips|zip|piz|pxr24|b44|b44a|dwaa|dwab (OpenEXR, scan lines; default zip; lossy: pxr24 on float, b44/b44a on half, dwaa/dwab), stillBitDepth?: 8|16 (PNG or TIFF, default 8), exrBitDepth?: half|float (OpenEXR; default float), profile?: main|main10 (HEVC/AV1), level?: auto|4.1, rateControl?: bitrate|quality, webmCodec?: vp9|av1, audioBitrate?: Opus kbps, opusApplication?: audio|voice, crop?: bool|{useRoi?, roi?, top?, left?, bottom?, right?}, cropTop?, cropLeft?, cropBottom?, cropRight?, resize?: bool|{preset?, width?, height?, lockAspect?, quality?: low|high}, resizeWidth?, resizeHeight?, postRenderAction?: none|import|importAndReplace|setProxy, includeProjectLink?: bool, audio?: auto|on|off, sampleRate?, audioChannels?: mono|stereo, audioFormat?: 16|24|32, loop?: bool, output?}",
             has_items,
             set_output_module
         ),
@@ -1298,7 +1425,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Output Module",
             ["Composition"],
             None,
-            "{item?|index? (default: the last item), format?, output?, channels?, quality?, bitrate?, proresProfile?, exrCompression?, exrBitDepth?, audio?}",
+            "{item?|index? (default: the last item), format?, output?, channels?, quality?, bitrate?, h264Preset?, proresProfile?, exrCompression?, exrBitDepth?, stillBitDepth?, audio?}",
             has_items,
             add_output_module
         ),
@@ -1323,7 +1450,10 @@ pub fn specs() -> Vec<CommandSpec> {
             has_queued,
             render
         ),
+        cmd!("renderQueue.pause", "Pause Rendering", [], None, "{}", |s| pause_enabled(s, true), |s, _| request_pause(s, true)),
+        cmd!("renderQueue.resume", "Resume Rendering", [], None, "{}", |s| pause_enabled(s, false), |s, _| request_pause(s, false)),
         cmd!("renderQueue.stop", "Stop Rendering", [], None, "{}", rendering, stop),
+        query!("renderQueue.preflight", "Check Render Queue", "{allowMissing?: bool (default false)}", preflight),
         query!("renderQueue.list", "Render Queue Items", "{}", list),
         query!("renderQueue.progress", "Render Queue Progress", "{}", progress),
         query!("renderQueue.templates", "Render Templates", "{}", templates),
