@@ -1148,7 +1148,9 @@ version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
+ "iana-time-zone",
  "num-traits",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3028,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "chrono",
  "cpal",
@@ -3066,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-aep"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-aep",
  "craft-cms",
@@ -3084,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-automation"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "cap-std",
  "chrono",
@@ -3106,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-cli"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "cpu-time",
  "craft-control",
@@ -3126,7 +3128,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-color"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-color-transform",
  "serde",
@@ -3134,7 +3136,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-effects"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "chrono",
  "craft-cms",
@@ -3153,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-engine"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "chrono",
  "craft-doc",
@@ -3200,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-export"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-audio",
  "craft-exr",
@@ -3231,7 +3233,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-expr"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "boa_engine",
  "craft-time",
@@ -3248,7 +3250,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-geom"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "proptest",
  "serde",
@@ -3256,7 +3258,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-gpu"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "bytemuck",
  "craft-color-transform",
@@ -3280,7 +3282,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-helper-host"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "bytemuck",
  "effectcraft-effects",
@@ -3291,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-host"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-media",
  "craft-time",
@@ -3321,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-interchange"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-time",
  "craft-timeline",
@@ -3339,7 +3341,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-keyframe"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-time",
  "effectcraft-color",
@@ -3351,7 +3353,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-lottie"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-docpath",
  "craft-lottie",
@@ -3370,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-media"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-audio",
  "craft-color",
@@ -3411,7 +3413,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-model"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-mesh",
  "craft-mesh-ops",
@@ -3424,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-path"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "effectcraft-geom",
  "effectcraft-keyframe",
@@ -3437,7 +3439,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-pdf"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-doc",
  "craft-pdf",
@@ -3458,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-plugin"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "effectcraft-effects",
  "effectcraft-keyframe",
@@ -3469,7 +3471,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-project"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-ecproj-format",
  "craft-media",
@@ -3484,7 +3486,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-psd"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-codepage",
  "craft-psd",
@@ -3493,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-raster"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-exr",
  "effectcraft-color",
@@ -3504,7 +3506,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-render"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-texture",
  "craft-time",
@@ -3530,7 +3532,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-sam2"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "bytemuck",
  "candle-core",
@@ -3545,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-script"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "boa_engine",
  "craft-time",
@@ -3564,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-segment"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "miniz_oxide 0.9.1",
  "ndarray",
@@ -3574,7 +3576,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-svg"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-svg",
  "effectcraft-geom",
@@ -3588,7 +3590,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-text"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "effectcraft-keyframe",
  "harfrust 0.12.0",
@@ -3600,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-track"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-mime",
  "effectcraft-project",
@@ -3614,7 +3616,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-ui-egui"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -3667,7 +3669,7 @@ dependencies = [
 
 [[package]]
 name = "effectcraft-web"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "craft-zip",
  "effectcraft-engine",
@@ -10845,7 +10847,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.27.9"
+version = "0.27.10"
 dependencies = [
  "chrono",
  "pkg-config",
