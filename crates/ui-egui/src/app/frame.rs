@@ -692,6 +692,7 @@ impl EffectcraftApp {
             body.max.x = pane.min.x - 4.0;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pane));
             let fill = child.visuals().panel_fill;
+            // design: allow(fork-only AI Assistant pane)
             egui::Frame::NONE.fill(fill).inner_margin(12).show(&mut child, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.label(egui::RichText::new("AI Assistant").size(15.0).strong());

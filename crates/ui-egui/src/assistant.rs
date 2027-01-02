@@ -10,6 +10,7 @@
 //!
 //! Replies stream in as Claude Code's `stream-json` lines ([`parse_line`]); the conversation
 //! continues across questions (`--resume`) until New chat. Ported from EffectCraft's pane (brian-local).
+//! design: allow(fork-only AI Assistant pane, not yet built from craft-ui components)
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
